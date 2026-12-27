@@ -36,8 +36,10 @@ def _extend_queue(final: type["Node"], queue: "Queue", seen: set[type["Node"]]) 
 
 def traverse_all(nodes: set[type["Node"]]) -> "Queue":
     all_nodes = list[type["Node"]]()
+
     for node in nodes:
         build_queue(node, all_nodes)
+
     return all_nodes
 
 

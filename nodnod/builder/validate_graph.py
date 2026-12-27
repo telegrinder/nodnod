@@ -3,7 +3,7 @@ import typing
 from nodnod.error import NodeBuildError
 
 if typing.TYPE_CHECKING:
-    from nodnod.node import Node
+    from nodnod.node.node import Node
 
 
 def validate_no_circular_dependency(
