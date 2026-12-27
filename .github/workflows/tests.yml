@@ -11,7 +11,7 @@ jobs:
       matrix:
         python-version:
           - "3.13"
-          - "3.14"
+          - "3.15"
 
     steps:
       - uses: asottile/workflows/.github/actions/fast-checkout@v1.10.0
@@ -30,7 +30,7 @@ jobs:
       matrix:
         python-version:
           - "3.13"
-          - "3.14"
+          - "3.15"
 
     steps:
       - uses: asottile/workflows/.github/actions/fast-checkout@v1.10.0
