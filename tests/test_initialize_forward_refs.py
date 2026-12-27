@@ -1,10 +1,11 @@
 import pytest
 
-from nodnod import Node
-from nodnod.node import (
+from nodnod.node import Node
+from nodnod.utils.forward_references import (
     FORWARD_REF_REQUESTS,
     INITIALIZED_FORWARD_REFS,
     initialize_forward_refs,
+    ExternalDependency,
 )
 
 
@@ -17,12 +18,11 @@ class TestInitializeForwardRefs:
         class DependentNode(Node, abstract=True):
             pass
 
-        FORWARD_REF_REQUESTS["MockNode"].append(DependentNode)
+        FORWARD_REF_REQUESTS["MockNode"][DependentNode] = ()
 
         class MockNode(Node):
             @classmethod
-            def __compose__(cls) -> None:
-                ...
+            def __compose__(cls) -> None: ...
 
         initialize_forward_refs({"MockNode": MockNode})
 
@@ -41,28 +41,24 @@ class TestInitializeForwardRefs:
 
         class DependentTrackingNode(TrackingNode, abstract=True):
             @classmethod
-            def __compose__(cls, dep: "TargetNode") -> None:
-                ...
+            def __compose__(cls, dep: "TargetNode") -> None: ...
 
-        FORWARD_REF_REQUESTS["TargetNode"].append(DependentTrackingNode)
+        FORWARD_REF_REQUESTS["TargetNode"][DependentTrackingNode] = ()
         init_subclass_called.clear()
 
         class TargetNode(Node):
             @classmethod
-            def __compose__(cls) -> None:
-                ...
+            def __compose__(cls) -> None: ...
 
         initialize_forward_refs({"TargetNode": TargetNode})
 
         assert DependentTrackingNode in init_subclass_called
 
     def test_initialize_forward_refs_external_dependency_when_from_function(self):
-        from nodnod.interface.node_from_function import ExternalDependency
-
         class DependentNode(Node, abstract=True):
             pass
 
-        FORWARD_REF_REQUESTS["UnknownType"].append(DependentNode)
+        FORWARD_REF_REQUESTS["UnknownType"][DependentNode] = ()
 
         initialize_forward_refs({}, is_from_function=True)
 
@@ -75,7 +71,7 @@ class TestInitializeForwardRefs:
         class DependentNode(Node, abstract=True):
             pass
 
-        FORWARD_REF_REQUESTS["MissingType"].append(DependentNode)
+        FORWARD_REF_REQUESTS["MissingType"][DependentNode] = ()
 
         with pytest.raises(LookupError, match="Dependency `MissingType` not found"):
             initialize_forward_refs({})
@@ -87,18 +83,16 @@ class TestInitializeForwardRefs:
         class DependentNode2(Node, abstract=True):
             pass
 
-        FORWARD_REF_REQUESTS["TypeA"].append(DependentNode1)
-        FORWARD_REF_REQUESTS["TypeB"].append(DependentNode2)
+        FORWARD_REF_REQUESTS["TypeA"][DependentNode1] = ()
+        FORWARD_REF_REQUESTS["TypeB"][DependentNode2] = ()
 
         class TypeA(Node):
             @classmethod
-            def __compose__(cls) -> None:
-                ...
+            def __compose__(cls) -> None: ...
 
         class TypeB(Node):
             @classmethod
-            def __compose__(cls) -> None:
-                ...
+            def __compose__(cls) -> None: ...
 
         initialize_forward_refs({"TypeA": TypeA, "TypeB": TypeB})
 
@@ -117,11 +111,10 @@ class TestInitializeForwardRefs:
 
         class SharedType(Node):
             @classmethod
-            def __compose__(cls) -> None:
-                ...
+            def __compose__(cls) -> None: ...
 
-        FORWARD_REF_REQUESTS["SharedType"].append(DependentNode1)
-        FORWARD_REF_REQUESTS["SharedType"].append(DependentNode2)
+        FORWARD_REF_REQUESTS["SharedType"][DependentNode1] = ()
+        FORWARD_REF_REQUESTS["SharedType"][DependentNode2] = ()
 
         initialize_forward_refs({"SharedType": SharedType})
 
@@ -138,8 +131,6 @@ class TestInitializeForwardRefs:
         assert len(FORWARD_REF_REQUESTS) == 0
 
     def test_initialize_forward_refs_mixed_found_and_external(self):
-        from nodnod.interface.node_from_function import ExternalDependency
-
         class DependentNode1(Node, abstract=True):
             pass
 
@@ -148,11 +139,10 @@ class TestInitializeForwardRefs:
 
         class FoundType(Node):
             @classmethod
-            def __compose__(cls) -> None:
-                ...
+            def __compose__(cls) -> None: ...
 
-        FORWARD_REF_REQUESTS["FoundType"].append(DependentNode1)
-        FORWARD_REF_REQUESTS["ExternalType"].append(DependentNode2)
+        FORWARD_REF_REQUESTS["FoundType"][DependentNode1] = ()
+        FORWARD_REF_REQUESTS["ExternalType"][DependentNode2] = ()
 
         initialize_forward_refs({"FoundType": FoundType}, is_from_function=True)
 

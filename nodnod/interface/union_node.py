@@ -4,33 +4,37 @@ import types
 import typing
 from functools import cache
 
+from kungfu import Some
+
 from nodnod.error import NodeBuildError
-from nodnod.interface.create_result_node import create_result_node, is_result
 from nodnod.interface.is_node import first_arg_is_composable
-from nodnod.interface.option_node import create_option_node, is_option
-from nodnod.utils.create_node import create_node, create_node_from_composable
+from nodnod.utils.create_node import create_base_node, create_node
+from nodnod.utils.is_union import is_union as ann_is_union
 from nodnod.utils.repr_type import type_repr
 
 if typing.TYPE_CHECKING:
-    from nodnod.node import Node
+    from nodnod.node.node import Node
 
+_NONE_NODE: type[Node] | None = None
 NONE_TYPES: typing.Final = frozenset({None, type(None)})
-UNION_TYPES: typing.Final = frozenset((typing.Union, types.UnionType))
 
 
 def is_union(obj: typing.Any, /) -> typing.TypeIs[types.UnionType]:
-    return (typing.get_origin(obj) or obj) in UNION_TYPES and first_arg_is_composable(obj)
+    return ann_is_union(obj) and first_arg_is_composable(obj)
 
 
-@cache
 def get_none_node() -> type[Node]:
-    from nodnod.node import Node
+    global _NONE_NODE
 
-    node = create_node(
-        name="NoneNode",
-        base_node=Node,
-        bases=tuple(),
-        namespace=dict(
+    if _NONE_NODE is not None:
+        return _NONE_NODE
+
+    _NONE_NODE = node = create_base_node(
+        "NoneNode",
+        tuple(),
+        dict(
+            __map__={},
+            __compose_names_by_type__={},
             __dependencies__=set(),
             __injections__=set(),
             __initialize__=lambda _: None,
@@ -44,18 +48,12 @@ def get_none_node() -> type[Node]:
 
 @cache
 def get_injected_node(injected_type: typing.Any) -> type[Node]:
-    from nodnod.node import Node
-
-    node = create_node(
-        name=f"InjectedNode[{type_repr(injected_type)}]",
-        base_node=Node,
-        bases=tuple(),
-        namespace=dict(
+    node = create_base_node(
+        f"InjectedNode[{type_repr(injected_type)}]",
+        tuple(),
+        dict(
             __dependencies__=set(),
             __injections__={injected_type},
-            # Deliver the injected value (the node's single injected dependency). If it was not
-            # injected, retrieval fails and this Either candidate simply fails, letting the union
-            # fall through instead of being a silently inert branch.
             __initialize__=lambda values: next(iter(values)).value,
             __module__=__name__,
         ),
@@ -68,7 +66,7 @@ def get_injected_node(injected_type: typing.Any) -> type[Node]:
 @cache
 def create_union_node(union: types.UnionType, /) -> type[Node]:
     from nodnod.interface.either import SequentialEither
-    from nodnod.interface.is_node import is_node
+    from nodnod.node.adapter import adapt
 
     args = typing.get_args(union)
     if not args:
@@ -82,30 +80,20 @@ def create_union_node(union: types.UnionType, /) -> type[Node]:
             is_optional = True
             continue
 
-        origin_arg = typing.get_origin(arg) or arg
-
-        if is_node(origin_arg):
-            either.append(origin_arg)
-        elif hasattr(origin_arg, "__compose__"):
-            either.append(create_node_from_composable(arg))
-        elif is_option(arg):
-            either.append(create_option_node(arg))
-        elif is_result(arg):
-            either.append(create_result_node(arg))
-        else:
-            # A raw injectable type (e.g. `A | int`) must be a real fallback candidate of the
-            # Either. Storing it only in __injections__ left an inert branch the resolver never
-            # consulted, so the union could never fall back to the injected value.
-            either.append(get_injected_node(arg))
+        match adapt(arg, arg, arg):
+            case Some((dependency, _)):
+                either.append(dependency)
+            case _:
+                either.append(get_injected_node(arg))
 
     if is_optional:
         either.append(get_none_node())
 
     return create_node(
-        name="UnionNode[{}]".format(", ".join(type_repr(arg) for arg in args)),
-        base_node=SequentialEither,
-        bases=tuple(),
-        namespace=dict(
+        "UnionNode[{}]".format(", ".join(type_repr(arg) for arg in args)),
+        SequentialEither,
+        (),
+        dict(
             is_scalar=True,
             __type__=union,
             __either__=tuple(either),

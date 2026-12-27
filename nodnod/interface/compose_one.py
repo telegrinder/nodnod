@@ -3,7 +3,7 @@ from __future__ import annotations
 import typing
 
 if typing.TYPE_CHECKING:
-    from nodnod.node import Node
+    from nodnod.node.node import Node
 
 from nodnod.agent.event_loop.agent import Agent, EventLoopAgent
 from nodnod.interface.agent_from_node import create_agent_from_node

@@ -1,5 +1,6 @@
 import asyncio
 import typing
+from contextlib import suppress
 
 import kungfu
 
@@ -15,7 +16,7 @@ from nodnod.builder.build_queue import build_queue, traverse_all
 from nodnod.scope import Scope, validate_local_scope_is_linked_to_node_scopes
 
 if typing.TYPE_CHECKING:
-    from nodnod.node import Node, Queue
+    from nodnod.node.node import Node, Queue
 
 
 class EventLoopAgent(Agent):
@@ -35,7 +36,7 @@ class EventLoopAgent(Agent):
         self,
         local_scope: Scope,
         mapped_scopes: dict[type["Node"], Scope],
-        futures: dict[type["Node"], asyncio.Future],
+        futures: dict[type["Node"], asyncio.Future[typing.Any]],
     ) -> None:
         from nodnod.interface.either import Either
         from nodnod.interface.result_node import ResultNode
@@ -44,24 +45,18 @@ class EventLoopAgent(Agent):
             if node in futures:
                 continue
 
+            node_dependencies = node.__dependencies__ or set()
+
             if issubclass(node, Either):
                 if node.is_concurrent:
-
-                    dependencies = [
-                        futures[dependency] for dependency in node.__dependencies__
-                    ]
-
+                    dependencies = [futures[dependency] for dependency in node_dependencies]
                     collect_either = asyncio.Task(
-                        dependency_concurrent_either_coroutine(
-                            dependencies,
-                        )
+                        dependency_concurrent_either_coroutine(dependencies),
                     )
 
                 else:
-
                     first_dependency_node = node.__either__[0]
                     first_dependency_future = futures[first_dependency_node]
-
                     other_dependencies = node.__either__[1:]
 
                     collect_either = asyncio.Task(
@@ -69,16 +64,12 @@ class EventLoopAgent(Agent):
                             (first_dependency_node, first_dependency_future),
                             other_dependencies,
                             futures,
-                            pusher=lambda _futures, _node: (
-                                # Either subclasses (Option/Union/nested either) never get a
-                                # `__traverse__`, so fall back to building it on demand instead
-                                # of crashing with AttributeError.
-                                self.__class__(getattr(_node, "__traverse__", None) or build_queue(_node, []))
-                                .push_futures(
-                                    local_scope,
-                                    mapped_scopes,
-                                    _futures,
-                                )
+                            pusher=lambda _futures, _node: self.__class__(
+                                getattr(_node, "__traverse__", None) or build_queue(_node, [])
+                            ).push_futures(
+                                local_scope,
+                                mapped_scopes,
+                                _futures,
                             ),
                             mapped_scopes=mapped_scopes,
                             local_scope=local_scope,
@@ -104,17 +95,14 @@ class EventLoopAgent(Agent):
                 )
 
             else:
-
-                dependencies = [
-                    futures[dependency] for dependency in node.__dependencies__
-                ]
+                dependencies = [futures[dependency] for dependency in node_dependencies]
                 task = asyncio.Task(
                     compose_coroutine(
                         node,
                         mapped_scopes.get(node, local_scope),
                         local_scope,
                         dependencies,
-                    )
+                    ),
                 )
 
             futures[node] = task
@@ -123,41 +111,30 @@ class EventLoopAgent(Agent):
         self,
         local_scope: Scope,
         mapped_scopes: dict[type["Node"], Scope],
-        futures: dict[type["Node"], asyncio.Future] | None = None,
-    ):
+        futures: dict[type["Node"], asyncio.Future[typing.Any]] | None = None,
+    ) -> None:
         validate_local_scope_is_linked_to_node_scopes(local_scope, mapped_scopes)
 
         futures = futures if futures is not None else {}
-        self.push_futures(
-            local_scope,
-            mapped_scopes,
-            futures,
-        )
-        # Push all network into loop
+        self.push_futures(local_scope, mapped_scopes, futures)
+
         for future in futures.values():
             asyncio.ensure_future(future)
 
-        final_futures = {futures[node] for node in self.final_nodes}
-
         try:
-            results = await asyncio.gather(*final_futures, return_exceptions=True)
+            results = await asyncio.gather(*{futures[node] for node in self.final_nodes}, return_exceptions=True)
         finally:
-            # Cancel any still-pending spawned task (a losing concurrent-either branch, a sibling
-            # of a failed node) before returning. Cancelling — rather than awaiting to completion —
-            # means a loser that blocks indefinitely cannot hang run(), while still preventing an
-            # orphan task from waking up after the scope is closed. Awaiting the cancellations also
-            # retrieves their exceptions so they are not reported as "never retrieved".
-            pending = [future for future in futures.values() if not future.done()]
-            for future in pending:
-                future.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+            if pending := tuple(
+                future if future.cancel() else future for future in futures.values() if not future.done()
+            ):
+                with suppress(asyncio.CancelledError):
+                    await asyncio.gather(*pending, return_exceptions=True)
 
         for result in results:
             if isinstance(result, BaseException):
-                raise result
+                raise result from None
             if kungfu.is_err(result):
-                raise result.error
+                raise result.error from None
 
 
 __all__ = ("EventLoopAgent",)

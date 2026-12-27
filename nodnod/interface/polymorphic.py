@@ -4,12 +4,14 @@ import kungfu
 
 from nodnod.interface.either import Either
 from nodnod.node import ComposeResponse, Node
-from nodnod.utils.create_node import create_node
+from nodnod.utils.create_node import create_base_node, create_node
 
 CASE_MARK: typing.Final = "IS_CASE"
 
 
-def case_decorator[Cls, R, **P](case_method: typing.Callable[typing.Concatenate[Cls, P], R], /) -> typing.Callable[P, R]:
+def case_decorator[Cls, R, **P](
+    case_method: typing.Callable[typing.Concatenate[Cls, P], R], /
+) -> typing.Callable[P, R]:
     if isinstance(case_method, classmethod):
         func = case_method.__func__
     else:
@@ -57,19 +59,18 @@ class polymorphic[T]:  # noqa: N801
         case_nodes: list[type[Node]] = []
 
         for case in collect_cases(node_class):
-            node = create_node(
-                name=node_class.__name__ + ":" + case.__name__,
-                base_node=Node,
-                bases=(node_class,),
-                namespace=dict(__compose__=case, __module__=node_class.__module__),
+            node = create_base_node(
+                node_class.__name__ + ":" + case.__name__,
+                (node_class,),
+                dict(__compose__=case, __module__=node_class.__module__),
             )
             case_nodes.append(node)
 
         return create_node(
-            name=node_class.__name__,
-            base_node=cls.POLYMORPHIC_NODE_CLS,
-            bases=(node_class,),
-            namespace=dict(__either__=tuple(case_nodes), __module__=node_class.__module__),
+            node_class.__name__,
+            cls.POLYMORPHIC_NODE_CLS,
+            (node_class,),
+            dict(__either__=tuple(case_nodes), __module__=node_class.__module__),
         )
 
 

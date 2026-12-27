@@ -7,7 +7,7 @@ from functools import cache
 
 from typing_extensions import Format, ForwardRef, evaluate_forward_ref, get_annotations
 
-type AnnotationForm = ForwardRef | typing.Any
+type AnnotationForm = typing.Any
 
 
 def is_routine_method(obj: typing.Any, /) -> bool:
@@ -24,9 +24,9 @@ def is_routine_descriptor(obj: typing.Any, /) -> bool:
 
 @dataclasses.dataclass
 class Signature:
-    args: dict[str, AnnotationForm]
-    kwargs: dict[str, AnnotationForm]
-    optionals: set[str] = dataclasses.field(default_factory=set)
+    args: dict[str, AnnotationForm] = dataclasses.field(default_factory=dict[str, AnnotationForm])
+    kwargs: dict[str, AnnotationForm] = dataclasses.field(default_factory=dict[str, AnnotationForm])
+    optionals: set[str] = dataclasses.field(default_factory=set[str])
     var_positional: inspect.Parameter | None = None
     var_keyword: inspect.Parameter | None = None
 
@@ -66,14 +66,7 @@ def resolve_callable_annotations(
     localns: dict[str, typing.Any] | None = None
 
     if bound_class is not None:
-        # The class' PEP 695 type parameters and its genuine nested classes belong in the
-        # forward-ref localns. Plain `Name = <value>` class attributes are deliberately excluded:
-        # merging the whole `__dict__` let such an attribute (e.g. `Database = int`) shadow a
-        # same-named dependency type during forward-ref evaluation.
-        localns = {
-            param.__name__: param
-            for param in getattr(bound_class, "__type_params__", ())
-        }
+        localns = {param.__name__: param for param in getattr(bound_class, "__type_params__", ())}
         bound_qualname = getattr(bound_class, "__qualname__", "")
         localns |= {
             k: v
@@ -88,7 +81,11 @@ def resolve_callable_annotations(
         format=Format.FORWARDREF,
     ).items():
         if isinstance(annotation, str):
-            module = sys.modules.get(obj_mod, None) if (obj_mod := getattr(obj, "__module__", None)) is not None else None
+            module = (
+                sys.modules.get(obj_mod, None)
+                if (obj_mod := getattr(obj, "__module__", None)) is not None
+                else None
+            )
             annotation = ForwardRef(arg=annotation, is_argument=True, module=module)
 
         if not isinstance(annotation, ForwardRef):
@@ -127,11 +124,10 @@ def resolve_signature(
         sig = inspect.signature(callable)
 
     hints = resolve_callable_annotations(callable, bound_class=bound_class)
-    args = {}
-    kwargs = {}
-    optionals = set()
-    var_positional = None
-    var_keyword = None
+    args: dict[str, AnnotationForm] = {}
+    kwargs: dict[str, AnnotationForm] = {}
+    optionals: set[str] = set()
+    var_positional = var_keyword = None
 
     for name, param in sig.parameters.items():
         if ignore_bound_parameters and name in {"cls", "self"}:
@@ -147,9 +143,6 @@ def resolve_signature(
             continue
 
         typ = hints.get(name, typing.Any)
-        # Positional-only parameters must always be passed positionally — even when they
-        # have a default — otherwise `function(**kwargs)` raises TypeError. Optionality is
-        # tracked separately via `optionals`.
         if param.kind is param.POSITIONAL_ONLY:
             args[name] = typ
         else:

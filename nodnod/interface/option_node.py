@@ -3,33 +3,39 @@ from __future__ import annotations
 import typing
 from functools import cache
 
-from kungfu import Nothing, Option, Some
+from kungfu.library.monad.option import NOTHING, Nothing, Option, Some
 
 from nodnod.error import NodeBuildError
 from nodnod.interface.is_node import first_arg_is_composable, is_node
-from nodnod.utils.create_node import create_node, create_node_from_composable
+from nodnod.utils.create_node import create_base_node, create_node, create_node_from_composable
+from nodnod.utils.is_result_like import is_result_like
 from nodnod.utils.is_type import is_type
+from nodnod.utils.is_union import is_union
 from nodnod.utils.repr_type import type_repr
 
 if typing.TYPE_CHECKING:
-    from nodnod.node import Node
+    from nodnod.node.node import Node
 
-NOTHING: typing.Final = Nothing()
-
-
-def is_option(dep_type: typing.Any, /) -> typing.TypeIs[type[Option[typing.Any]]]:
-    return is_type(dep_type, Option) and first_arg_is_composable(dep_type)
+_OPTION_TYPES: typing.Final = frozenset((Some, Nothing))
+_NOTHING_NODE: type[Node] | None = None
 
 
-@cache
+def is_option(ann: typing.Any, /) -> typing.TypeIs[type[Option[typing.Any]]]:
+    return (is_type(ann, Option) and first_arg_is_composable(ann)) or (
+        is_union(ann) and is_result_like(ann, _OPTION_TYPES)
+    )
+
+
 def get_nothing_node() -> type[Node]:
-    from nodnod.node import Node
+    global _NOTHING_NODE
 
-    node = create_node(
-        name="NothingNode",
-        base_node=Node,
-        bases=tuple(),
-        namespace=dict(
+    if _NOTHING_NODE is not None:
+        return _NOTHING_NODE
+
+    _NOTHING_NODE = node = create_base_node(
+        "NothingNode",
+        (),
+        dict(
             __dependencies__=set(),
             __injections__=set(),
             __initialize__=lambda _: NOTHING,
@@ -52,31 +58,31 @@ def create_option_node(option: type[Option[typing.Any]], /) -> type[Node]:
     """
     from nodnod.builder.build_queue import build_queue
     from nodnod.interface.either import SequentialEither
-    from nodnod.node import Node
 
     args = typing.get_args(option)
     if len(args) != 1:
         raise NodeBuildError("Option must have exactly one type argument.")
 
     arg_type = args[0] if is_node(args[0]) else create_node_from_composable(args[0])
-    some_node = create_node(
-        name=f"SomeNode[{type_repr(arg_type)}]",
-        base_node=Node,
-        bases=tuple(),
-        namespace=dict(
+    some_node = create_base_node(
+        f"SomeNode[{type_repr(arg_type)}]",
+        (),
+        dict(
             __initialize__=lambda values: Some(tuple(values)[0].value),
             __module__=__name__,
             __injections__=set(),
             __dependencies__={arg_type},
         ),
     )
+
     setattr(some_node, "__traverse__", build_queue(some_node, list()))
     setattr(some_node, "__type__", some_node)
+
     return create_node(
-        name=f"OptionNode[{type_repr(arg_type)}]",
-        base_node=SequentialEither,
-        bases=tuple(),
-        namespace=dict(
+        f"OptionNode[{type_repr(arg_type)}]",
+        SequentialEither,
+        (),
+        dict(
             is_scalar=True,
             __type__=option,
             __either__=(some_node, get_nothing_node()),

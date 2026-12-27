@@ -1,5 +1,3 @@
-import pytest
-
 from nodnod import Node
 
 
@@ -15,16 +13,3 @@ class TestNodeRepr:
         repr_str = repr(node)
         assert "`TestNode`" in repr_str
         assert "<node" in repr_str
-
-    def test_dummy_compose_function(self):
-        from nodnod.node import dummy_compose
-
-        class TestClass:
-            pass
-
-        # dummy_compose is a classmethod, so call it on a class that has it
-        # Actually, we need to test the function directly since it's decorated
-        with pytest.raises(
-            RuntimeError, match="`TestClass` does not provide `__compose__`. Maybe it should be abstract=True?"
-        ):
-            dummy_compose.__func__(TestClass)
