@@ -1,24 +1,45 @@
 import typing
 
-from nodnod.interface.composable import Composable
-from nodnod.node import Node
-from nodnod.utils.create_node import create_node
+from nodnod.interface.is_node import is_node
+from nodnod.utils.create_node import create_base_node
 
+if typing.TYPE_CHECKING:
+    from nodnod.interface.composable import Composable
+
+type Coroutine[T] = typing.Coroutine[typing.Any, typing.Any, T]
 type Generator[T] = typing.Generator[T, typing.Any, typing.Any] | typing.AsyncGenerator[T, typing.Any]
+
+
+def is_annotation_scalar(annotation: typing.Any, /) -> bool:
+    return isinstance(annotation, _Scalar)
+
+
+class _Scalar:
+    annotation: typing.Any
+    composable: "Composable"
+
+    def __init__(self, annotation: typing.Any, composable: typing.Any) -> None:
+        self.annotation = annotation
+        self.composable = composable
+
+    def __class_getitem__(cls, items: tuple[typing.Any, ...], /) -> typing.Self:
+        if not isinstance(items, tuple) or len(items) != 2:
+            raise TypeError(f"Expected 2 items (annotation and composable like), got `{items!r}`.")
+        return cls(*items)
 
 
 class scalar_node[T]:  # noqa: N801
     @typing.overload
-    def __new__(cls, x: Composable[typing.Awaitable[T]], /) -> type[T]: ...
+    def __new__(cls, x: "Composable[Coroutine[T]]", /) -> type[T]: ...
 
     @typing.overload
-    def __new__(cls, x: Composable[Generator[T]], /) -> type[T]: ...
+    def __new__(cls, x: "Composable[Generator[T]]", /) -> type[T]: ...
 
     @typing.overload
-    def __new__(cls, x: Composable[T], /) -> type[T]: ...
+    def __new__(cls, x: "Composable[T]", /) -> type[T]: ...
 
     @typing.overload
-    def __new__(cls, x: typing.Callable[..., typing.Awaitable[T]], /) -> type[T]: ...
+    def __new__(cls, x: typing.Callable[..., Coroutine[T]], /) -> type[T]: ...
 
     @typing.overload
     def __new__(cls, x: typing.Callable[..., Generator[T]], /) -> type[T]: ...
@@ -29,32 +50,37 @@ class scalar_node[T]:  # noqa: N801
     @typing.overload
     def __new__(cls, x: T, /) -> type[T]: ...
 
-    def __new__(cls, node_class: typing.Any, /) -> typing.Any:
-        if isinstance(node_class, type):
-            if not any(issubclass(base, Node) for base in node_class.mro()):
-                return create_node(
-                    name=node_class.__name__,
-                    base_node=Node,
-                    bases=(node_class,),
-                    namespace=dict(is_scalar=True, __module__=node_class.__module__),
+    def __new__(cls, obj: typing.Any, /) -> typing.Any:
+        if isinstance(obj, type):
+            if not any(is_node(base) for base in obj.mro()):
+                return create_base_node(
+                    obj.__name__,
+                    (obj,),
+                    dict(is_scalar=True, __module__=obj.__module__),
                 )
 
-            node_class.is_scalar = True
-            return node_class
+            obj.is_scalar = True
+            return obj
 
-        if callable(node_class):
-            name = getattr(node_class, "__name__", None) or type(node_class).__name__
-            return type(
-                f"ScalarNode:{name}",
-                (Node,),
+        if callable(obj):
+            return create_base_node(
+                f"ScalarNode:{getattr(obj, '__name__', None) or type(obj).__name__}",
+                (),
                 dict(
-                    __compose__=node_class,
-                    __module__=getattr(node_class, "__module__", "<module>"),
+                    __compose__=obj,
+                    __module__=getattr(obj, "__module__", "<module>"),
                     is_scalar=True,
                 ),
             )
 
-        raise TypeError(f"scalar_node must be kind of class or function, got `{type(node_class)}`.")
+        raise TypeError(f"scalar_node must be kind of class or function, got `{type(obj)}`.")
 
 
-__all__ = ("scalar_node",)
+if typing.TYPE_CHECKING:
+    from typing import Annotated as Scalar
+
+else:
+    Scalar = _Scalar
+
+
+__all__ = ("Scalar", "scalar_node")

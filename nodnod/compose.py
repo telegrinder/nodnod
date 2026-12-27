@@ -1,11 +1,18 @@
 import inspect
 import types
-import typing
 
 import kungfu
+import typing_extensions as typing
 
 from nodnod.error import NodeError
-from nodnod.node import ComposeResponse, Node
+from nodnod.node.node import (
+    ComposeResponse,
+    Node,
+    call_node_initialize,
+    get_node_dependencies,
+    get_node_injections,
+    get_node_type,
+)
 from nodnod.scope import Scope
 from nodnod.utils.generator import generator_asend, generator_send
 from nodnod.value import Value
@@ -13,7 +20,7 @@ from nodnod.value import Value
 
 async def initialize_node[T](cls: type[Node], value: ComposeResponse[T]) -> Value[T]:
     if inspect.isawaitable(value):
-        value = typing.cast("T", await value)
+        value = await value
 
     if isinstance(value, types.GeneratorType):
         generator = typing.cast("typing.Generator[T, None, None]", value)
@@ -25,8 +32,7 @@ async def initialize_node[T](cls: type[Node], value: ComposeResponse[T]) -> Valu
         value = (await generator_asend(generator)).expect("Generator did not generate any value")
         return Value(cls, value, generator=generator)
 
-    # value is T
-    return Value(cls, value)  # type: ignore
+    return Value(cls, typing.cast("T", value))
 
 
 async def compose_node[T](
@@ -39,19 +45,18 @@ async def compose_node[T](
     If node is already composed in scope, then returns box value from scope"""
 
     if n := node_scope.retrieve(node):
-        return kungfu.Ok(n.unwrap())
+        return n.cast()
 
     try:
         if hasattr(node, "__either__"):
             dependencies = _either_dependencies(node, local_scope, winner)
         else:
-            # Gathering injected dependencies can raise NodeError (a missing injection). Keep it
-            # inside the try so it becomes a soft Error an Either can fall through on, rather than
-            # an exception that escapes and aborts the whole resolution.
             dependencies = _node_dependencies(node, local_scope)
 
-        value = node.__initialize__(dependencies)
-        node_scope[node] = await initialize_node(node.__type__, value)
+        node_scope[node] = await initialize_node(
+            cls=get_node_type(node),
+            value=call_node_initialize(node, dependencies),
+        )
     except NodeError as e:
         return kungfu.Error(NodeError(f"failed to compose `{node.__name__}`", from_error=e))
 
@@ -62,26 +67,25 @@ def _either_dependencies(node: type[Node], local_scope: Scope, winner: Value | N
     if winner is not None:
         return {winner}
 
-    either: tuple[type[Node], ...] = getattr(node, "__either__")
-    for candidate in either:
+    for candidate in getattr(node, "__either__"):
         if dep := local_scope.retrieve(candidate):
-            return {dep.unwrap()}
+            return {dep.value}
 
     return set()
 
 
 def _node_dependencies(node: type[Node], local_scope: Scope) -> set[Value]:
-    dependencies = set[Value]()
+    dependencies: set[Value] = set()
 
-    for dependency in node.__dependencies__:
+    for dependency in get_node_dependencies(node):
         if dep := local_scope.retrieve(dependency):
-            dependencies.add(dep.unwrap())
+            dependencies.add(dep.value)
 
-    for injected_type in node.__injections__:
+    for injected_type in get_node_injections(node):
         dependencies.add(
-            local_scope
-            .retrieve(injected_type)
-            .expect(NodeError(f"couldn't inject `{injected_type.__name__}` because it was not set"))
+            local_scope.retrieve(injected_type).expect(
+                NodeError(f"couldn't inject `{typing.type_repr(injected_type)}` because it was not set"),
+            ),
         )
 
     return dependencies

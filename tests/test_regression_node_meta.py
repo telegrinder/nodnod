@@ -3,9 +3,9 @@ key-by-type, duplicate-type detection, var-args, and forward-ref localns shadowi
 
 import pytest
 
-from nodnod import EventLoopAgent, Injection, Node, NodeError, Scope, inject_internals, scalar_node
+from nodnod import EventLoopAgent, Injection, Node, Scope, inject_internals, scalar_node
 from nodnod.error import NodeBuildError
-from nodnod.node import FORWARD_REF_REQUESTS, INITIALIZED_FORWARD_REFS
+from nodnod.utils.forward_references import FORWARD_REF_REQUESTS, INITIALIZED_FORWARD_REFS
 
 
 def test_self_referential_forward_ref_raises_clear_circular_dependency():
@@ -148,7 +148,7 @@ class TestForwardRefGlobalState:
             pass
 
         INITIALIZED_FORWARD_REFS["CollideName"] = First
-        FORWARD_REF_REQUESTS["CollideName"].append(Waiter)
+        FORWARD_REF_REQUESTS["CollideName"][Waiter] = ()
 
         with pytest.warns(RuntimeWarning, match="ambiguous"):
 

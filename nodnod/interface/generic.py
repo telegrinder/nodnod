@@ -2,20 +2,18 @@ from __future__ import annotations
 
 import typing
 
-from nodnod.utils.create_node import create_node
+from nodnod.utils.create_node import create_base_node
 from nodnod.utils.type_args import get_type_args_values
 
 if typing.TYPE_CHECKING:
     from nodnod.interface.composable import Composable
-    from nodnod.node import Node
+    from nodnod.node.node import Node
 
 
 def prepare_generic_node(
     composable: type[Composable[typing.Any]],
     type_args: typing.Any | tuple[typing.Any, ...],
 ) -> type[Node]:
-    from nodnod.node import Node
-
     type_args = type_args if isinstance(type_args, tuple) else (type_args,)
     generic_nodes = getattr(composable, "__generics__", {})
 
@@ -23,11 +21,10 @@ def prepare_generic_node(
         return generic_nodes[type_args]
 
     type_arg_dict = get_type_args_values(type_args, composable.__type_params__)
-    generic_node = create_node(
+    generic_node = create_base_node(
         f"{composable.__name__}[{', '.join(type_arg.__name__ for type_arg in type_args)}]",
-        base_node=Node,
-        bases=(composable,),
-        namespace=dict(
+        (composable,),
+        dict(
             __type_args__=type_arg_dict,
             __initialize__=None,
             __dependencies__=None,
@@ -62,19 +59,16 @@ def create_type_arg_node(
     type_arg: typing.Any,
     node_type: typing.Any,
 ) -> type[Node]:
-    from nodnod.node import Node
-
-    return create_node(
-        name=f"TypeArgNode[{type_arg.__name__}]",
-        base_node=Node,
-        bases=(),
-        namespace=dict(
+    return create_base_node(
+        f"TypeArgNode[{type_arg.__name__}]",
+        (),
+        dict(
             __type__=node_type,
             __dependencies__=set(),
             __injections__=set(),
             __compose__=lambda: getattr(generic_node, "__type_args__", {})[type_arg],
             __module__=__name__,
-        )
+        ),
     )
 
 

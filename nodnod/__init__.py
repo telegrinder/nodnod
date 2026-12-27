@@ -1,7 +1,7 @@
 from .agent import Agent, EventLoopAgent
-from .error import NodeError
+from .error import NodeBuildError, NodeError
 from .interface import *
-from .node import Injection, Node, Scalar
+from .node import Node
 from .scope import Scope
 from .value import Value
 
@@ -10,16 +10,21 @@ __all__ = (
     "ConcurrentEither",
     "DataNode",
     "Externals",
+    "External",
+    "Extern",
     "EventLoopAgent",
     "Injection",
+    "NodeBuildError",
     "NodeConstructor",
     "Node",
     "NodeError",
-    "Scalar",
+    "PackNode",
     "ResultNode",
     "Scope",
     "SequentialEither",
+    "Scalar",
     "Value",
+    "create_agent_from_node",
     "create_node_from_function",
     "compose_one",
     "inject_externals",
@@ -28,4 +33,5 @@ __all__ = (
     "case",
     "polymorphic",
     "scalar_node",
+    "node_pack",
 )

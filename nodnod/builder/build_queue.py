@@ -1,9 +1,10 @@
 import typing
 
 from nodnod.builder.validate_graph import validate_no_circular_dependency
+from nodnod.error import NodeBuildError
 
 if typing.TYPE_CHECKING:
-    from nodnod.node import Node, Queue
+    from nodnod.node.node import Node, Queue
 
 
 def build_queue(final: type["Node"], queue: "Queue") -> "Queue":
@@ -22,9 +23,14 @@ def _extend_queue(final: type["Node"], queue: "Queue", seen: set[type["Node"]]) 
     if final in seen:
         return
 
+    if final.__dependencies__ is None:
+        raise NodeBuildError(f"`{final.__name__}` has no initialized dependecies.")
+
     seen.add(final)
+
     for dependency in final.__dependencies__:
         _extend_queue(dependency, queue, seen)
+
     queue.append(final)
 
 

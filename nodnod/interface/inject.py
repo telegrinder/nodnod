@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import typing
 
-from nodnod.interface.node_from_function import Externals
+from nodnod.interface.external import Externals
 
 if typing.TYPE_CHECKING:
     from nodnod.scope import Scope

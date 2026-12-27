@@ -4,6 +4,12 @@ from contextlib import suppress
 from typing_extensions import Format, ForwardRef, evaluate_forward_ref
 
 
+def is_injection(annotation: typing.Any, /) -> bool:
+    from nodnod.interface.injection import is_injection
+
+    return is_injection(annotation)
+
+
 def get_injection_type(
     injection: typing.Any,
     /,
@@ -18,7 +24,7 @@ def get_injection_type(
     arg = args[0]
 
     if isinstance(arg, str):
-        arg = ForwardRef(arg, is_class=isinstance(owner, type) if owner is not None else False)
+        arg = ForwardRef(arg, module=getattr(owner, "__module__", None))
 
     if isinstance(arg, ForwardRef):
         with suppress(NameError):

@@ -6,11 +6,14 @@ from typing_extensions import ForwardRef
 from nodnod.builder.build_queue import build_queue
 from nodnod.error import NodeBuildError, NodeError
 from nodnod.interface.composable import Composable
+from nodnod.interface.external import Externals
 from nodnod.interface.is_node import is_node
-from nodnod.node import FORWARD_REF_REQUESTS, ComposeResponse, Node, initialize_forward_refs, is_injection
+from nodnod.node.node import ComposeResponse, Node, get_node_compose_names_by_type
 from nodnod.utils.call import call_with_context
-from nodnod.utils.create_node import create_node, create_node_from_composable
-from nodnod.utils.injection import get_injection_type
+from nodnod.utils.create_node import create_base_node, create_node_from_composable
+from nodnod.utils.external import is_external
+from nodnod.utils.forward_references import initialize_forward_refs
+from nodnod.utils.injection import get_injection_type, is_injection
 from nodnod.utils.is_type import is_type
 from nodnod.value import Value
 
@@ -34,33 +37,36 @@ def collect_externals_and_names_hook(
     if not hasattr(node, "__externals__"):
         setattr(node, "__externals__", set())
 
+    if is_external(external := typing.get_origin(dep_type) or dep_type):
+        dep_name = external.name or dep_name
+
     getattr(node, "__externals__").add(dep_name)
     return kungfu.Ok()
 
 
 @classmethod
 def initialize_node_with_externals(cls: type[Node], values: set[Value]) -> ComposeResponse[typing.Any]:
+    names = get_node_compose_names_by_type(cls)
     externals: typing.Iterable[str] = getattr(cls, "__externals__", ())
-    names: typing.Mapping[typing.Any, str] = getattr(cls, "__names__", {})
-    compose_kwargs: dict[str, typing.Any] = {}
-    externals_value: Externals = Externals()
+    context: dict[str, typing.Any] = {}
+    externals_value = Externals()
 
     for value in values:
         if value.cls is Externals:
             externals_value = value.value
         elif value.cls in names:
-            compose_kwargs[names[value.cls]] = value.value
+            context[names[value.cls]] = value.value
 
     for external_name in externals:
         if external_name in externals_value:
-            compose_kwargs[external_name] = externals_value[external_name]
+            context[external_name] = externals_value[external_name]
 
     return (
-        call_with_context(cls.__compose__, compose_kwargs)
+        call_with_context(cls.__compose__, context)
         .map_err(
             lambda name: NodeError(
                 f"Name `{name}` was not found. Inject it through one of "
-                "`Injection[T]` or `Externals`, or, if it is a `Node` "
+                "`Injection[T]` or `Externals`, or, if it is a `Composable` like "
                 "dependency, check its type.",
             )
         )
@@ -69,19 +75,22 @@ def initialize_node_with_externals(cls: type[Node], values: set[Value]) -> Compo
 
 
 def _normalize_dependencies(dependencies: typing.Mapping[str, LikeNode] | None) -> dict[str, typing.Any]:
+    if not dependencies:
+        return {}
+
     normalized: dict[str, typing.Any] = {}
-    for dep_name, dep in (dependencies or {}).items():
+
+    for dep_name, dep in dependencies.items():
         if is_node(dep):
             normalized[dep_name] = dep
         elif is_type(dep, Composable):
             normalized[dep_name] = create_node_from_composable(dep)
         else:
-            # Do not silently drop a non-Composable dependency (which would make the parameter
-            # quietly become an external); the user's explicit intent should fail loudly.
             raise NodeBuildError(
                 f"Dependency `{dep_name}` passed to `create_node_from_function` must be a `Node` "
                 f"or a `Composable` (a class with `__compose__`), got `{dep!r}`.",
             )
+
     return normalized
 
 
@@ -96,7 +105,9 @@ def create_node_from_function(
     prohibit_intersaction_with_node_namespace: bool = True,
 ) -> type[Node]:
     if not callable(func):
-        raise TypeError(f"`func` must be kind of function, got `{repr(func if isinstance(func, type) else type(func))}`.")
+        raise TypeError(
+            f"`func` must be kind of function, got `{repr(func if isinstance(func, type) else type(func))}`.",
+        )
 
     node_name = (
         getattr(func.__code__, "co_qualname", None)
@@ -108,15 +119,13 @@ def create_node_from_function(
     if prohibit_intersaction_with_node_namespace:
         namespace = {k: v for k, v in namespace.items() if k not in NODE_NAMESPACE}
 
-    node = create_node(
-        f"Node:{node_name or getattr(func, '__name__', '<function>')}",
-        Node,
-        bases=bases,
-        namespace={"__compose__": func, "__module__": module or getattr(func, "__module__", "<module>")} | namespace,
+    node = create_base_node(
+        f"Node:{node_name or getattr(func, '__name__', '<callable object>')}",
+        bases,
+        {"__compose__": func, "__module__": module or getattr(func, "__module__", "<module>")} | namespace,
         injection_hooks=(collect_externals_and_names_hook,),
     )
-    # Pass the new node as `own_node` so only ITS forward-ref requests may be marked external;
-    # a foreign class node waiting on the same name (collision) is preserved and resolves later.
+
     if forward_refs is not None:
         initialize_forward_refs(forward_refs, is_from_function=True, own_node=node)
     else:
@@ -129,26 +138,23 @@ def create_node_from_function(
     names = _NameDict()
     externals: set[str] = getattr(node, "__externals__", set())
     internals: dict[str, typing.Any] = getattr(node, "__internals__", {})
+    node_dependencies: set["type[Node]"] = getattr(node, "__dependencies__", set())
 
-    for dep_type, dep_name in node.__compose_names_by_type__.items():
+    for dep_type, dep_name in get_node_compose_names_by_type(node).items():
         if dep_name in dependencies:
-            # Replace the dependency wired for this parameter.
-
             new_dependency = dependencies[dep_name]
+
             if is_node(dep_type):
                 old_dependency = next(
-                    (dep for dep in node.__dependencies__ if dep_type in (dep, dep.__type__)),
+                    (dep for dep in node_dependencies if dep_type in (dep, dep.__type__)),
                     None,
                 )
             else:
-                # The original annotation was a Composable: node.py already synthesized a node
-                # for it and added it to __dependencies__. Locate that synthesized node so it is
-                # removed too, otherwise the replaced dependency lingers as a broken orphan.
                 synthesized = create_node_from_composable(dep_type) if is_type(dep_type, Composable) else None
-                old_dependency = synthesized if synthesized in node.__dependencies__ else None
+                old_dependency = synthesized if synthesized in node_dependencies else None
 
             if old_dependency is not None:
-                node.__dependencies__.remove(old_dependency)
+                node_dependencies.remove(old_dependency)
 
             if dep_name in internals:
                 del internals[dep_name]
@@ -156,7 +162,7 @@ def create_node_from_function(
             if dep_name in externals:
                 externals.remove(dep_name)
 
-            node.__dependencies__.add(new_dependency)
+            node_dependencies.add(new_dependency)
             names[new_dependency.__type__] = dep_name
             continue
 
@@ -171,36 +177,21 @@ def create_node_from_function(
         # Otherwise, the dependency is external, i.e., already collected
         # using `collect_externals_and_names_hook`.
 
+    injections = set(internals.values())
+
+    if externals:
+        injections.add(Externals)
+
     if hasattr(node, "__internals__"):
         delattr(node, "__internals__")
 
-    setattr(node, "__externals__", externals)
-    # Only require an Externals value when the function actually has external parameters, so a
-    # node with no externals (e.g. a zero-arg function) composes via compose_one without an
-    # explicitly injected empty Externals.
-    injections: set[typing.Any] = {*internals.values()}
-    if externals:
-        injections.add(Externals)
+    setattr(node, "__dependencies__", node_dependencies)
     setattr(node, "__injections__", injections)
-    setattr(node, "__names__", names)
+    setattr(node, "__externals__", externals)
+    setattr(node, "__compose_names_by_type__", names)
     setattr(node, "__traverse__", build_queue(node, list()))
     setattr(node, "__initialize__", initialize_node_with_externals)
     return node
-
-
-class Externals(dict[str, typing.Any]):
-    pass
-
-
-class ExternalDependency:
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    def __str__(self) -> str:
-        return self.name
-
-    def __hash__(self) -> int:
-        return hash(self.name)
 
 
 class _NameDict(dict[typing.Any, str]):
@@ -214,4 +205,4 @@ class _NameDict(dict[typing.Any, str]):
         raise KeyError(key)
 
 
-__all__ = ("Externals", "create_node_from_function")
+__all__ = ("create_node_from_function",)

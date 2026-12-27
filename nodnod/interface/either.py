@@ -1,10 +1,18 @@
-from nodnod.node import Node
-from nodnod.compose import ComposeResponse
-import kungfu
 import typing
 
+import kungfu
 
-class Either(Node[kungfu.Sum], abstract=True):
+from nodnod.compose import ComposeResponse
+from nodnod.node.node import Node, get_node_type
+
+if typing.TYPE_CHECKING:
+    _Sum = kungfu.Sum[*tuple[typing.Any]]
+
+else:
+    _Sum = kungfu.Sum
+
+
+class Either(Node, abstract=True):
     is_concurrent: bool
     is_scalar: bool = False
 
@@ -14,19 +22,20 @@ class Either(Node[kungfu.Sum], abstract=True):
         self.value = value
 
     @classmethod
-    def __compose__(cls, node: kungfu.Sum):
+    def __compose__(cls, node: _Sum) -> typing.Any:
         if cls.is_scalar:
             return node.v.value
         return cls(node.v.value)
 
     @classmethod
     def __initialize__(cls, nodes: set[Node]) -> ComposeResponse:
-        node = nodes.copy().pop()
-        return cls.__compose__(kungfu.Sum(node))
+        return cls.__compose__(_Sum(next(iter(nodes))))
 
-    def __init_subclass__(cls, abstract: bool = False) -> None:
+    def __init_subclass__(cls, abstract: bool = False, is_concurrent: bool = False) -> None:
+        cls.is_concurrent = getattr(cls, "is_concurrent", is_concurrent)
+
         if not abstract:
-            if cls.is_concurrent:
+            if cls.is_concurrent is True:
                 # All nodes are listed as linked for is_concurrent (racing) disjunction
                 cls.__dependencies__ = set(cls.__either__)
             else:
@@ -34,16 +43,16 @@ class Either(Node[kungfu.Sum], abstract=True):
                 # The next nodes will be set as dependency sequentially
                 cls.__dependencies__ = {cls.__either__[0]}
 
+            cls.__type__ = get_node_type(cls, default=cls)
             cls.__injections__ = set()
-            cls.__type__ = cls.__type__ or cls
 
 
 class SequentialEither(Either, abstract=True):
-    is_concurrent = False
+    pass
 
 
-class ConcurrentEither(Either, abstract=True):
-    is_concurrent = True
+class ConcurrentEither(Either, abstract=True, is_concurrent=True):
+    pass
 
 
 __all__ = ("ConcurrentEither", "Either", "SequentialEither")

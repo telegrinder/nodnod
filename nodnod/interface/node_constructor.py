@@ -1,6 +1,6 @@
 import typing
 
-from nodnod.node import ComposeResponse, InjectionHook, Node
+from nodnod.node.node import ComposeResponse, InjectionHook, Node
 from nodnod.utils.call import call_with_context
 from nodnod.value import Value
 
@@ -28,14 +28,14 @@ class NodeConstructor(Node, abstract=True):
         if initialize:
             cls.__initialize__ = lambda values: initialize_node_constructor(
                 lambda context: call_with_context(cls().__compose__, context).unwrap(),
-                cls.__compose_names_by_type__,
+                cls.__compose_names_by_type__ or {},
                 values,
             )
 
     def __class_getitem__(cls, item: typing.Any | tuple[typing.Any, ...], /) -> typing.Any:
         items = (item,) if not isinstance(item, tuple) else item
         node = type(
-            f"{cls.__name__}[{", ".join(str(item) for item in items)}]",
+            f"{cls.__name__}[{', '.join(str(item) for item in items)}]",
             (cls,),
             dict(
                 __module__=cls.__module__,
@@ -54,7 +54,7 @@ class NodeConstructor(Node, abstract=True):
             "__initialize__",
             lambda values: initialize_node_constructor(
                 lambda context: call_with_context(node(*items).__compose__, context).unwrap(),
-                node.__compose_names_by_type__,
+                node.__compose_names_by_type__ or {},
                 values,
             ),
         )

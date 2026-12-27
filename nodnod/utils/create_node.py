@@ -5,10 +5,11 @@ import typing
 from functools import cache
 
 from nodnod.error import NodeBuildError
+from nodnod.utils.is_composable import is_composable
 
 if typing.TYPE_CHECKING:
     from nodnod.interface.composable import Composable
-    from nodnod.node import Node
+    from nodnod.node.node import Node
 
 
 def create_node[T: Node](
@@ -26,29 +27,39 @@ def create_node[T: Node](
     )
 
 
-@cache
-def _create_node_from_composable[T](composable: type[Composable[T]]) -> type[Node[T]]:
-    from nodnod.node import Node
+def create_base_node(
+    __name: str,
+    __bases: tuple[typing.Any, ...] = (),
+    __namespace: dict[str, typing.Any] | None = None,
+    **kwds: typing.Any,
+) -> type["Node"]:
+    from nodnod.node.node import Node
 
     return create_node(
-        name=f"Node:{composable.__name__}",
-        base_node=Node,
-        bases=(composable,),
-        namespace=dict(
+        __name,
+        Node,
+        __bases,
+        __namespace if __namespace is not None else {},
+        **kwds,
+    )
+
+
+@cache
+def create_node_from_composable[T](composable: type[Composable[T]], /) -> type[Node[T]]:
+    origin_composable = typing.get_origin(composable) or composable
+
+    if not is_composable(origin_composable):
+        raise NodeBuildError(f"`{composable.__name__}` does not implements a `__compose__` method.")
+
+    return create_base_node(
+        f"Node:{origin_composable.__name__}",
+        (composable,),
+        dict(
             __type__=composable,
-            __compose__=composable.__compose__,
-            __module__=composable.__module__,
+            __compose__=origin_composable.__compose__,
+            __module__=origin_composable.__module__,
         ),
     )
 
 
-def create_node_from_composable[T](composable: type[Composable[T]], /) -> type[Node[T]]:
-    composable = typing.get_origin(composable) or composable
-
-    if not hasattr(composable, "__compose__"):
-        raise NodeBuildError(f"`{composable.__name__}` does not have a `__compose__` method.")
-
-    return _create_node_from_composable(typing.get_origin(composable) or composable)
-
-
-__all__ = ("create_node", "create_node_from_composable")
+__all__ = ("create_node", "create_base_node", "create_node_from_composable")

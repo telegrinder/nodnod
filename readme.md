@@ -58,24 +58,33 @@ nodnod provides many interfaces to build different kinds of dependencies:
   class Username:
       @classmethod
       def __compose__(cls, user: User) -> str:
-          return user.username.map_error(lambda _: f"#{user.id}")
+          return user.username.unwrap_or(f"#{user.id}")
+
+  x: Username
+  reveal_type(x)  #> str
   ```
 
 * **logical or**
   ```python
   @classmethod
-  def __compose__(cls, dep: One | Another) -> ...: ...
+  def __compose__(cls, dep: One | Another): ...
   ```
   * can be concurrent: two nodes are racing to deliver their resolution
   * or sequential: if first resolution fails, next one is triggered
 
+* **optional dependency**
+  ```python
+  @classmethod
+  def __compose__(cls, ratio: Ratio | None): ...
+  ```
+
 * **kungfu funtional types** are supported:
-  
+
   Exceptions can be intercepted:
 
   ```python
   @classmethod
-  def __compose__(cls, weather: Result[Weather, ConnectionError)): ...
+  def __compose__(cls, weather: Result[Weather, ConnectionError]): ...
   ```
 
   Dependencies can be optional:

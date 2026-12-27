@@ -1,11 +1,15 @@
+import typing
+
 from nodnod.error import NodeBuildError
-from nodnod.node import Node
+
+if typing.TYPE_CHECKING:
+    from nodnod.node import Node
 
 
 def validate_no_circular_dependency(
-    final: type[Node],
-    parents: list[type[Node]],
-    validated: set[type[Node]] | None = None,
+    final: "type[Node]",
+    parents: list["type[Node]"],
+    validated: set["type[Node]"] | None = None,
 ) -> None:
     if validated is None:
         validated = set()

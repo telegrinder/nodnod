@@ -1,23 +1,36 @@
 import typing
 
+import typing_extensions
+
 from nodnod.error import NodeBuildError
 
 type AnnotationForm = typing.Any
-type TypeParameter = typing.TypeVar | typing.TypeVarTuple | typing.ParamSpec
+type TypeParameter = typing.Union[
+    typing.TypeVar,
+    typing.TypeVarTuple,
+    typing.ParamSpec,
+    typing_extensions.TypeVar,
+    typing_extensions.TypeVarTuple,
+    typing.ParamSpec,
+]
 type TypeParameters = tuple[TypeParameter, ...]
 
+TypeVarTuple = typing.TypeVarTuple | typing_extensions.TypeVarTuple
 
-def get_type_args_values(args: tuple[typing.Any, ...], parameters: TypeParameters) -> dict[typing.TypeVar, typing.Any]:
+
+def get_type_args_values(
+    args: tuple[typing.Any, ...], parameters: TypeParameters
+) -> dict[TypeParameter, typing.Any]:
     if not parameters:
         return {}
 
-    type_args = {}
+    type_args: dict[TypeParameter, typing.Any] = {}
     index = 0
 
     for i, parameter in enumerate(parameters):
-        if isinstance(parameter, typing.TypeVarTuple):
+        if isinstance(parameter, TypeVarTuple):
             count = max(len(args) - index - (len(parameters) - i - 1), 0)
-            type_args[parameter] = tuple(args[index:index + count])
+            type_args[parameter] = tuple(args[index : index + count])
             index += count
         elif index < len(args):
             type_args[parameter] = args[index]
@@ -25,11 +38,11 @@ def get_type_args_values(args: tuple[typing.Any, ...], parameters: TypeParameter
         elif parameter.has_default():
             type_args[parameter] = parameter.__default__
         else:
-            # Too few type arguments and no PEP 696 default: fail loudly at parametrization
-            # time instead of silently storing the `typing.NoDefault` sentinel as a value.
+            parameters_count = len(parameters)
             raise NodeBuildError(
                 f"Missing type argument for `{parameter.__name__}`: "
-                f"expected at least {len(parameters)} type argument(s), got {len(args)}.",
+                f"expected at least {parameters_count} type argument{'s' if parameters_count > 1 else ''}"
+                f", got {len(args)}.",
             )
 
     return type_args
